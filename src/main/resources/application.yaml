@@ -1,3 +1,24 @@
 spring:
   application:
     name: jiwallTest
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+
+server:
+  port: ${SERVER_PORT:8080}
+
+jiwall:
+  seed:
+    admin-password: ${SEED_ADMIN_PASSWORD}
+    user-password: ${SEED_USER_PASSWORD}
+  security:
+    jwt:
+      secret: ${JWT_SECRET}
+      expiration-minutes: ${JWT_EXPIRATION_MINUTES:60}
+      issuer: ${JWT_ISSUER:jiwall-api}

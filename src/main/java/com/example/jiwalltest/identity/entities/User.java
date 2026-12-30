@@ -23,8 +23,9 @@ public class User {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(nullable = false, unique = true)
-    private String username;
+    // Numéro au format normalisé : 221 suivi de 9 chiffres, sans "+".
+    @Column(nullable = false, unique = true, length = 15)
+    private String phone;
 
     @Column(name = "full_name", nullable = false)
     private String fullName;
