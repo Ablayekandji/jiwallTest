@@ -1,4 +1,4 @@
-package com.example.jiwalltest.observation.entities;
+package com.example.jiwalltest.problem.entities;
 
 public enum ProposedActionType {
     REPORT,

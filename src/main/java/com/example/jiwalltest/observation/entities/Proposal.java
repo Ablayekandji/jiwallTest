@@ -1,6 +1,7 @@
 package com.example.jiwalltest.observation.entities;
 
 import com.example.jiwalltest.problem.entities.ProblemNature;
+import com.example.jiwalltest.problem.entities.ProposedActionType;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;

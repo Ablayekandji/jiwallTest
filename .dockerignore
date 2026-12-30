@@ -1,0 +1,10 @@
+target/
+.git/
+.gitignore
+.idea/
+.vscode/
+.env
+.env.*
+HELP.md
+*.pdf
+*.iml

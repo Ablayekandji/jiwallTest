@@ -18,3 +18,12 @@ jiwall:
       secret: test-secret-key-with-at-least-32-characters!
       expiration-minutes: 60
       issuer: jiwall-api-test
+  ai:
+    provider: simulated
+    deepseek:
+      api-key: ""
+      base-url: https://api.deepseek.com
+      model: deepseek-flash
+    ollama:
+      base-url: http://localhost:11434
+      model: "qwen2.5:1.5b"

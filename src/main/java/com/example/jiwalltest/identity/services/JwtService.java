@@ -10,9 +10,11 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Date;
 import javax.crypto.SecretKey;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 @Service
+@Slf4j
 public class JwtService {
 
     private final SecretKey signingKey;
@@ -39,6 +41,7 @@ public class JwtService {
                 .signWith(signingKey, Jwts.SIG.HS256)
                 .compact();
 
+        log.debug("Jeton JWT généré pour l'utilisateur {} (expiration : {})", user.getUserId(), expiresAt);
         return new GeneratedToken(token, expiresAt);
     }
 
