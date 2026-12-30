@@ -50,6 +50,10 @@ class SwaggerIntegrationTest {
         assertNotNull(paths.get("/api/observations"));
         assertNotNull(paths.get("/api/problems"));
         assertNotNull(paths.get("/api/problems/{id}"));
+        JsonNode organizationsPath = paths.get("/api/problems/{id}/organizations/{organizationId}");
+        assertNotNull(organizationsPath);
+        assertNotNull(organizationsPath.get("post"));
+        assertNotNull(organizationsPath.get("delete"));
 
         JsonNode loginOperation = paths.get("/api/auth/login").get("post");
         JsonNode loginSecurity = loginOperation.get("security");

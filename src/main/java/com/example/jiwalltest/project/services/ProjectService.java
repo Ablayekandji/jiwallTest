@@ -77,6 +77,11 @@ public class ProjectService {
     }
 
     @Transactional(readOnly = true)
+    public boolean organizationOperatesOnProject(Long projectId, Long organizationId) {
+        return projectOrganizationRepository.existsByProjectIdAndOrganizationId(projectId, organizationId);
+    }
+
+    @Transactional(readOnly = true)
     public List<OrganizationSummary> findExternalOrganizationsByTrade(Long projectId, Trade trade) {
         List<Long> organizationIds = projectOrganizationRepository.findByProjectId(projectId).stream()
                 .map(ProjectOrganization::getOrganizationId)

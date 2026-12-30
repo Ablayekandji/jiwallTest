@@ -1,5 +1,7 @@
 package com.example.jiwalltest.problem;
 
+import com.example.jiwalltest.identity.entities.Organization;
+import com.example.jiwalltest.identity.repositories.OrganizationRepository;
 import java.time.Instant;
 import java.util.HashSet;
 import java.util.Map;
@@ -21,6 +23,7 @@ import tools.jackson.databind.ObjectMapper;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -47,6 +50,9 @@ class ProblemControllerIntegrationTest {
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    private OrganizationRepository organizationRepository;
 
     private String adminToken;
     private String amadouToken;
@@ -233,12 +239,201 @@ class ProblemControllerIntegrationTest {
                 .andExpect(jsonPath("$.message").value("Problème introuvable."));
     }
 
+    @Test
+    void ajoutEtRetraitManuelDOrganisationMettentAJourHistoriqueEtAcces() throws Exception {
+        long moussaOrganizationId = organizationId("Plomberie Moussa");
+
+        JsonNode initialDetail = detail(amadouToken, problemA302);
+        assertEquals(1, initialDetail.get("concernedOrganizations").size());
+        assertEquals(
+                "EXTERNAL",
+                initialDetail.get("concernedOrganizations").get(0).get("type").asString()
+        );
+
+        MvcResult removeResult = mockMvc.perform(delete(
+                                "/api/problems/{id}/organizations/{organizationId}",
+                                problemA302,
+                                moussaOrganizationId
+                        )
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + amadouToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.concernedOrganizations.length()").value(0))
+                .andExpect(jsonPath("$.events.length()").value(6))
+                .andExpect(jsonPath("$.events[5].eventType").value("ORGANIZATION_REMOVED"))
+                .andExpect(jsonPath("$.events[5].actorName").value("Amadou"))
+                .andReturn();
+        JsonNode removedDetail = objectMapper.readTree(removeResult.getResponse().getContentAsString());
+        assertEquals(
+                moussaOrganizationId,
+                removedDetail.get("events").get(5).get("relatedOrganizationId").asLong()
+        );
+
+        assertEquals(0, listProblems(moussaToken).size());
+        mockMvc.perform(get("/api/problems/{id}", problemA302)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + moussaToken))
+                .andExpect(status().isForbidden());
+
+        // Retrait d'une organisation absente : no-op sans événement.
+        mockMvc.perform(delete(
+                                "/api/problems/{id}/organizations/{organizationId}",
+                                problemA302,
+                                moussaOrganizationId
+                        )
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + amadouToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.events.length()").value(6));
+
+        MvcResult addResult = mockMvc.perform(post(
+                                "/api/problems/{id}/organizations/{organizationId}",
+                                problemA302,
+                                moussaOrganizationId
+                        )
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + amadouToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.concernedOrganizations.length()").value(1))
+                .andExpect(jsonPath("$.events.length()").value(7))
+                .andExpect(jsonPath("$.events[6].eventType").value("ORGANIZATION_ADDED"))
+                .andExpect(jsonPath("$.events[6].actorName").value("Amadou"))
+                .andReturn();
+        JsonNode addedDetail = objectMapper.readTree(addResult.getResponse().getContentAsString());
+        assertEquals(
+                moussaOrganizationId,
+                addedDetail.get("events").get(6).get("relatedOrganizationId").asLong()
+        );
+
+        // Ajout d'une organisation déjà présente : no-op sans événement.
+        mockMvc.perform(post(
+                                "/api/problems/{id}/organizations/{organizationId}",
+                                problemA302,
+                                moussaOrganizationId
+                        )
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + amadouToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.events.length()").value(7));
+
+        assertEquals(Set.of(problemA302), listProblemIds(moussaToken));
+    }
+
+    @Test
+    void prestatairesEtInterneNonAffecteNePeuventPasGererLesOrganisations() throws Exception {
+        long moussaOrganizationId = organizationId("Plomberie Moussa");
+        long ibrahimaOrganizationId = organizationId("Plomberie Ibrahima");
+
+        mockMvc.perform(post(
+                                "/api/problems/{id}/organizations/{organizationId}",
+                                problemA302,
+                                moussaOrganizationId
+                        )
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + moussaToken))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+        mockMvc.perform(delete(
+                                "/api/problems/{id}/organizations/{organizationId}",
+                                problemA302,
+                                moussaOrganizationId
+                        )
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + moussaToken))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+        mockMvc.perform(post(
+                                "/api/problems/{id}/organizations/{organizationId}",
+                                problemA302,
+                                moussaOrganizationId
+                        )
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + ibrahimaToken))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+        // Fatou est ingénieure interne mais n'est pas affectée au projet Baobab.
+        mockMvc.perform(delete(
+                                "/api/problems/{id}/organizations/{organizationId}",
+                                problemB202,
+                                ibrahimaOrganizationId
+                        )
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + fatouToken))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+    }
+
+    @Test
+    void organisationsInvalidesSontRefuseesAvecUnMessageClair() throws Exception {
+        long jiwallOrganizationId = organizationId("Jiwall");
+        long moussaOrganizationId = organizationId("Plomberie Moussa");
+        long ibrahimaOrganizationId = organizationId("Plomberie Ibrahima");
+
+        mockMvc.perform(post(
+                                "/api/problems/{id}/organizations/{organizationId}",
+                                problemA302,
+                                jiwallOrganizationId
+                        )
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + amadouToken))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("BUSINESS_RULE_VIOLATION"))
+                .andExpect(jsonPath("$.message").value(
+                        "Seule une organisation externe peut être ajoutée à un problème."
+                ));
+
+        mockMvc.perform(post(
+                                "/api/problems/{id}/organizations/{organizationId}",
+                                problemA302,
+                                ibrahimaOrganizationId
+                        )
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + amadouToken))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("BUSINESS_RULE_VIOLATION"))
+                .andExpect(jsonPath("$.message").value(
+                        "Cette organisation n'intervient pas sur le projet de ce problème."
+                ));
+
+        mockMvc.perform(post(
+                                "/api/problems/{id}/organizations/{organizationId}",
+                                problemA302,
+                                999_999L
+                        )
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + amadouToken))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("NOT_FOUND"))
+                .andExpect(jsonPath("$.message").value("Organisation introuvable."));
+
+        mockMvc.perform(post(
+                                "/api/problems/{id}/organizations/{organizationId}",
+                                999_999L,
+                                moussaOrganizationId
+                        )
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + amadouToken))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("NOT_FOUND"))
+                .andExpect(jsonPath("$.message").value("Problème introuvable."));
+
+        JsonNode detail = detail(amadouToken, problemA302);
+        assertEquals(1, detail.get("concernedOrganizations").size());
+        assertEquals(5, detail.get("events").size());
+    }
+
     private JsonNode listProblems(String token) throws Exception {
         MvcResult result = mockMvc.perform(get("/api/problems")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().isOk())
                 .andReturn();
         return objectMapper.readTree(result.getResponse().getContentAsString());
+    }
+
+    private JsonNode detail(String token, long problemId) throws Exception {
+        MvcResult result = mockMvc.perform(get("/api/problems/{id}", problemId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andReturn();
+        return objectMapper.readTree(result.getResponse().getContentAsString());
+    }
+
+    private long organizationId(String name) {
+        return organizationRepository.findAll().stream()
+                .filter(organization -> organization.getName().equals(name))
+                .map(Organization::getId)
+                .findFirst()
+                .orElseThrow();
     }
 
     private Set<Long> listProblemIds(String token) throws Exception {
