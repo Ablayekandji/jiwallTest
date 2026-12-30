@@ -109,6 +109,26 @@ class AuthenticationIntegrationTest {
     }
 
     @Test
+    void loginAccepteUnTelephoneLocalSansIndicatif() throws Exception {
+        mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(loginBody("770000001", USER_PASSWORD)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.accessToken").isNotEmpty())
+                .andExpect(jsonPath("$.user.phone").value("221770000001"));
+    }
+
+    @Test
+    void loginAccepteUnTelephoneLocalAvecZeroInitial() throws Exception {
+        mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(loginBody("0770000001", USER_PASSWORD)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.accessToken").isNotEmpty())
+                .andExpect(jsonPath("$.user.phone").value("221770000001"));
+    }
+
+    @Test
     void loginAvecUnMauvaisMotDePasseRetourneUneErreurJson401() throws Exception {
         mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
