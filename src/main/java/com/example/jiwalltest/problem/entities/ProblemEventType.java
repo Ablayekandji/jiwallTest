@@ -1,0 +1,12 @@
+package com.example.jiwalltest.problem.entities;
+
+public enum ProblemEventType {
+    PROBLEM_CREATED,
+    OBSERVATION_ATTACHED,
+    INTERVENTION_DECLARED,
+    RESOLUTION_DISPUTED,
+    RESOLUTION_CONFIRMED,
+    CLARIFICATION_REQUESTED,
+    ORGANIZATION_ADDED,
+    ORGANIZATION_REMOVED
+}
