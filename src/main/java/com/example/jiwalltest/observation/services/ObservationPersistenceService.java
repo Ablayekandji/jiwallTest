@@ -13,6 +13,7 @@ import com.example.jiwalltest.problem.services.ProblemService;
 import com.example.jiwalltest.shared.errors.ResourceNotFoundException;
 import com.example.jiwalltest.shared.text.TextMatcher;
 import java.time.Instant;
+import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -28,16 +29,31 @@ public class ObservationPersistenceService {
     private final ProblemService problemService;
 
     @Transactional
-    public Observation createReceived(String rawText, Long authorId, Instant observedAt) {
+    public Observation createReceived(
+            String rawText,
+            Long authorId,
+            Instant observedAt,
+            String deduplicationKey
+    ) {
         Observation observation = new Observation();
         observation.setRawText(rawText);
         observation.setAuthorId(authorId);
         observation.setObservedAt(observedAt);
         observation.setReceivedAt(Instant.now());
         observation.setProcessingStatus(ObservationStatus.RECEIVED);
+        observation.setDeduplicationKey(deduplicationKey);
         Observation saved = observationRepository.save(observation);
         log.info("Observation {} enregistrée en RECEIVED pour l'utilisateur {}", saved.getId(), authorId);
         return saved;
+    }
+
+    @Transactional(readOnly = true)
+    public Optional<ProcessedObservation> findByDeduplicationKey(String deduplicationKey) {
+        return observationRepository.findByDeduplicationKey(deduplicationKey)
+                .map(observation -> new ProcessedObservation(
+                        observation,
+                        proposalRepository.findByObservationId(observation.getId()).orElse(null)
+                ));
     }
 
     @Transactional

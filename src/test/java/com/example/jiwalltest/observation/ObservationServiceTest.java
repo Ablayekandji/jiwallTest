@@ -7,9 +7,11 @@ import com.example.jiwalltest.identity.security.JiwallUserDetails;
 import com.example.jiwalltest.identity.services.CurrentUserService;
 import com.example.jiwalltest.identity.services.ProjectAccessService;
 import com.example.jiwalltest.observation.dtos.CreateObservationRequest;
+import com.example.jiwalltest.observation.dtos.ObservationCreationResult;
 import com.example.jiwalltest.observation.dtos.ObservationResponse;
 import com.example.jiwalltest.observation.entities.Observation;
 import com.example.jiwalltest.observation.entities.ObservationStatus;
+import com.example.jiwalltest.observation.services.ObservationDeduplicationKey;
 import com.example.jiwalltest.observation.services.ObservationMapper;
 import com.example.jiwalltest.observation.services.ObservationPersistenceService;
 import com.example.jiwalltest.observation.services.ObservationService;
@@ -27,6 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -35,56 +38,86 @@ import static org.mockito.Mockito.when;
 class ObservationServiceTest {
 
     private static final Instant OBSERVED_AT = Instant.parse("2026-12-21T09:00:00Z");
+    private static final String RAW_TEXT = "Infiltration à l'A302.";
 
     @Test
     void marqueLObservationAiFailedQuandLeFournisseurIAEchoue() {
-        ObservationPersistenceService persistenceService = mock(ObservationPersistenceService.class);
-        ObservationAnalyzer analyzer = mock(ObservationAnalyzer.class);
-        CurrentUserService currentUserService = mock(CurrentUserService.class);
-        LocationResolver locationResolver = mock(LocationResolver.class);
-        ProjectAccessService projectAccessService = mock(ProjectAccessService.class);
-        ProblemAccessService problemAccessService = mock(ProblemAccessService.class);
-        ObservationService service = new ObservationService(
-                persistenceService,
-                analyzer,
-                currentUserService,
-                locationResolver,
-                projectAccessService,
-                problemAccessService,
-                new ObservationMapper()
-        );
-
+        Fixture fixture = new Fixture();
         Instant receivedAt = Instant.parse("2026-12-21T09:00:05Z");
         JiwallUserDetails author = user(UserRole.INTERNAL_ENGINEER, Set.of(1L));
-        Observation received = observation(10L, "Infiltration à l'A302.", ObservationStatus.RECEIVED, receivedAt);
-        Observation failed = observation(10L, "Infiltration à l'A302.", ObservationStatus.AI_FAILED, receivedAt);
+        String dedupKey = ObservationDeduplicationKey.generate(1L, OBSERVED_AT, RAW_TEXT);
+        Observation received = observation(10L, RAW_TEXT, ObservationStatus.RECEIVED, receivedAt);
+        Observation failed = observation(10L, RAW_TEXT, ObservationStatus.AI_FAILED, receivedAt);
 
-        when(currentUserService.getCurrentUser()).thenReturn(author);
-        when(locationResolver.resolve("Infiltration à l'A302."))
-                .thenReturn(Optional.of(new ResolvedLocation(1L, 1L)));
-        when(projectAccessService.canAccess(author, 1L)).thenReturn(true);
-        when(persistenceService.createReceived("Infiltration à l'A302.", 1L, OBSERVED_AT)).thenReturn(received);
-        when(analyzer.analyze("Infiltration à l'A302.")).thenThrow(new AiAnalysisException("Fournisseur indisponible."));
-        when(persistenceService.markAiFailed(10L)).thenReturn(failed);
+        when(fixture.currentUserService.getCurrentUser()).thenReturn(author);
+        when(fixture.locationResolver.resolve(RAW_TEXT)).thenReturn(Optional.of(new ResolvedLocation(1L, 1L)));
+        when(fixture.projectAccessService.canAccess(author, 1L)).thenReturn(true);
+        when(fixture.persistenceService.findByDeduplicationKey(dedupKey)).thenReturn(Optional.empty());
+        when(fixture.persistenceService.createReceived(RAW_TEXT, 1L, OBSERVED_AT, dedupKey)).thenReturn(received);
+        when(fixture.analyzer.analyze(RAW_TEXT)).thenThrow(new AiAnalysisException("Fournisseur indisponible."));
+        when(fixture.persistenceService.markAiFailed(10L)).thenReturn(failed);
 
-        ObservationResponse response = service.create(new CreateObservationRequest("Infiltration à l'A302.", OBSERVED_AT));
+        ObservationCreationResult result = fixture.service.create(new CreateObservationRequest(RAW_TEXT, OBSERVED_AT));
 
+        ObservationResponse response = result.response();
+        assertEquals(true, result.created());
         assertEquals(ObservationStatus.AI_FAILED, response.status());
-        assertEquals("Infiltration à l'A302.", response.rawText());
+        assertEquals(RAW_TEXT, response.rawText());
         assertNull(response.problemId());
         assertNull(response.proposal());
-        verify(persistenceService, never()).processAnalysis(anyLong(), any(), any());
+        verify(fixture.persistenceService, never()).processAnalysis(anyLong(), any(), any());
     }
 
     @Test
     void refuseAvantSauvegardeEtSansAppelIAQuandLeProjetNestPasAutorise() {
-        ObservationPersistenceService persistenceService = mock(ObservationPersistenceService.class);
-        ObservationAnalyzer analyzer = mock(ObservationAnalyzer.class);
-        CurrentUserService currentUserService = mock(CurrentUserService.class);
-        LocationResolver locationResolver = mock(LocationResolver.class);
-        ProjectAccessService projectAccessService = mock(ProjectAccessService.class);
-        ProblemAccessService problemAccessService = mock(ProblemAccessService.class);
-        ObservationService service = new ObservationService(
+        Fixture fixture = new Fixture();
+        JiwallUserDetails externalAuthor = user(UserRole.EXTERNAL_PROVIDER, Set.of(2L));
+        when(fixture.currentUserService.getCurrentUser()).thenReturn(externalAuthor);
+        when(fixture.locationResolver.resolve(RAW_TEXT)).thenReturn(Optional.of(new ResolvedLocation(1L, 1L)));
+        when(fixture.projectAccessService.canAccess(externalAuthor, 1L)).thenReturn(false);
+
+        assertThrows(
+                AccessDeniedException.class,
+                () -> fixture.service.create(new CreateObservationRequest(RAW_TEXT, OBSERVED_AT))
+        );
+
+        verify(fixture.persistenceService, never()).findByDeduplicationKey(anyString());
+        verify(fixture.persistenceService, never()).createReceived(anyString(), anyLong(), any(), anyString());
+        verify(fixture.analyzer, never()).analyze(any());
+    }
+
+    @Test
+    void retourneLObservationExistanteSansAppelIAQuandLeDoublonEstDetecte() {
+        Fixture fixture = new Fixture();
+        JiwallUserDetails author = user(UserRole.INTERNAL_ENGINEER, Set.of(1L));
+        String dedupKey = ObservationDeduplicationKey.generate(1L, OBSERVED_AT, RAW_TEXT);
+        Observation existing = observation(15L, RAW_TEXT, ObservationStatus.ATTACHED, OBSERVED_AT);
+        existing.setProblemId(4L);
+        ObservationPersistenceService.ProcessedObservation processed =
+                new ObservationPersistenceService.ProcessedObservation(existing, null);
+
+        when(fixture.currentUserService.getCurrentUser()).thenReturn(author);
+        when(fixture.locationResolver.resolve(RAW_TEXT)).thenReturn(Optional.of(new ResolvedLocation(1L, 1L)));
+        when(fixture.projectAccessService.canAccess(author, 1L)).thenReturn(true);
+        when(fixture.persistenceService.findByDeduplicationKey(dedupKey)).thenReturn(Optional.of(processed));
+
+        ObservationCreationResult result = fixture.service.create(new CreateObservationRequest(RAW_TEXT, OBSERVED_AT));
+
+        assertEquals(false, result.created());
+        assertEquals(15L, result.response().id());
+        assertEquals(4L, result.response().problemId());
+        verify(fixture.persistenceService, never()).createReceived(anyString(), anyLong(), any(), anyString());
+        verify(fixture.analyzer, never()).analyze(any());
+    }
+
+    private class Fixture {
+        final ObservationPersistenceService persistenceService = mock(ObservationPersistenceService.class);
+        final ObservationAnalyzer analyzer = mock(ObservationAnalyzer.class);
+        final CurrentUserService currentUserService = mock(CurrentUserService.class);
+        final LocationResolver locationResolver = mock(LocationResolver.class);
+        final ProjectAccessService projectAccessService = mock(ProjectAccessService.class);
+        final ProblemAccessService problemAccessService = mock(ProblemAccessService.class);
+        final ObservationService service = new ObservationService(
                 persistenceService,
                 analyzer,
                 currentUserService,
@@ -93,20 +126,6 @@ class ObservationServiceTest {
                 problemAccessService,
                 new ObservationMapper()
         );
-
-        JiwallUserDetails externalAuthor = user(UserRole.EXTERNAL_PROVIDER, Set.of(2L));
-        when(currentUserService.getCurrentUser()).thenReturn(externalAuthor);
-        when(locationResolver.resolve("Infiltration à l'A302."))
-                .thenReturn(Optional.of(new ResolvedLocation(1L, 1L)));
-        when(projectAccessService.canAccess(externalAuthor, 1L)).thenReturn(false);
-
-        assertThrows(
-                AccessDeniedException.class,
-                () -> service.create(new CreateObservationRequest("Infiltration à l'A302.", OBSERVED_AT))
-        );
-
-        verify(persistenceService, never()).createReceived(any(), any(), any());
-        verify(analyzer, never()).analyze(any());
     }
 
     private JiwallUserDetails user(UserRole role, Set<Long> projectIds) {
